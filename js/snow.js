@@ -1,136 +1,118 @@
-// Создаёт лёгкий слой падающих снежинок на всех страницах сайта.
+// Создаёт лёгкий слой снега и сохраняет движение при изменениях экрана.
 (function () {
   const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d');
+  const context = canvas.getContext('2d', { alpha: true });
   if (!context) return;
 
   canvas.className = 'snowfall-canvas';
   canvas.setAttribute('aria-hidden', 'true');
   document.body.appendChild(canvas);
 
-  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let flakes = [];
-  let frameId = 0;
-  let lastTime = 0;
-  let resizeTimer = 0;
-  let viewWidth = window.innerWidth;
-  let viewHeight = window.innerHeight;
+  let viewWidth = 0;
+  let viewHeight = 0;
   let pixelRatio = 1;
+  let lastTime = 0;
 
-  // Рисует одну маленькую шестилучевую снежинку.
-  function drawFlake(flake) {
-    context.save();
-    context.translate(flake.x, flake.y);
-    context.rotate(flake.rotation);
-    context.strokeStyle = 'rgba(255, 255, 255, ' + flake.opacity + ')';
-    context.lineWidth = flake.size * 0.22;
-    context.lineCap = 'round';
-
-    for (let arm = 0; arm < 6; arm += 1) {
-      context.rotate(Math.PI / 3);
-      context.beginPath();
-      context.moveTo(0, 0);
-      context.lineTo(0, flake.size);
-      context.moveTo(0, flake.size * 0.56);
-      context.lineTo(-flake.size * 0.22, flake.size * 0.76);
-      context.moveTo(0, flake.size * 0.56);
-      context.lineTo(flake.size * 0.22, flake.size * 0.76);
-      context.stroke();
-    }
-
-    context.restore();
-  }
-
-  // Подбирает умеренное количество снежинок под размер экрана.
+  // Создаёт маленькие снежинки с разной скоростью и направлением.
   function createFlakes() {
-    const isSmallScreen = window.matchMedia('(max-width: 768px)').matches;
+    const isSmallScreen = window.innerWidth <= 768;
     const count = isSmallScreen
-      ? Math.max(12, Math.round(viewWidth / 28))
-      : Math.min(42, Math.max(24, Math.round(viewWidth / 34)));
+      ? Math.max(12, Math.round(viewWidth / 30))
+      : Math.min(38, Math.max(22, Math.round(viewWidth / 40)));
 
     flakes = Array.from({ length: count }, function () {
       return {
         x: Math.random() * viewWidth,
         y: Math.random() * viewHeight,
-        size: 2.2 + Math.random() * 3.4,
-        speed: 9 + Math.random() * 15,
-        opacity: 0.22 + Math.random() * 0.35,
-        drift: -5 + Math.random() * 10,
+        size: 2.2 + Math.random() * 2.8,
+        speed: 10 + Math.random() * 13,
+        drift: -4 + Math.random() * 8,
         sway: Math.random() * Math.PI * 2,
-        rotation: Math.random() * Math.PI
+        swaySpeed: 0.45 + Math.random() * 0.55,
+        rotation: Math.random() * Math.PI,
+        opacity: 0.2 + Math.random() * 0.32
       };
     });
   }
 
-  // Подгоняет резкость canvas под экран и размещает снежинки.
-  function resizeCanvas() {
-    viewWidth = window.innerWidth;
-    viewHeight = window.innerHeight;
-    pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+  // Подгоняет разрешение canvas и сохраняет положение уже летящих снежинок.
+  function syncCanvasSize() {
+    const nextWidth = Math.max(1, window.innerWidth);
+    const nextHeight = Math.max(1, window.innerHeight);
+    const nextPixelRatio = Math.min(window.devicePixelRatio || 1, 1.25);
+
+    if (nextWidth === viewWidth && nextHeight === viewHeight && nextPixelRatio === pixelRatio) return;
+
+    const scaleX = viewWidth ? nextWidth / viewWidth : 1;
+    const heightChangedWithLayout = viewHeight && Math.abs(nextHeight - viewHeight) > 160;
+    const scaleY = heightChangedWithLayout ? nextHeight / viewHeight : 1;
+    const needsFlakes = flakes.length === 0;
+
+    viewWidth = nextWidth;
+    viewHeight = nextHeight;
+    pixelRatio = nextPixelRatio;
     canvas.width = Math.round(viewWidth * pixelRatio);
     canvas.height = Math.round(viewHeight * pixelRatio);
     context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
-    createFlakes();
-    drawFrame(0, true);
+
+    if (needsFlakes) {
+      createFlakes();
+      return;
+    }
+
+    flakes.forEach(function (flake) {
+      flake.x *= scaleX;
+      flake.y *= scaleY;
+    });
   }
 
-  // Обновляет положение снежинок и рисует следующий кадр.
-  function drawFrame(time, isStaticFrame) {
+  // Рисует снежинку из трёх пересекающихся линий.
+  function drawFlake(flake) {
+    context.strokeStyle = 'rgba(255, 255, 255, ' + flake.opacity + ')';
+    context.lineWidth = 0.8;
+    context.lineCap = 'round';
+    context.beginPath();
+
+    for (let arm = 0; arm < 3; arm += 1) {
+      const angle = flake.rotation + arm * Math.PI / 3;
+      const offsetX = Math.cos(angle) * flake.size;
+      const offsetY = Math.sin(angle) * flake.size;
+      context.moveTo(flake.x - offsetX, flake.y - offsetY);
+      context.lineTo(flake.x + offsetX, flake.y + offsetY);
+    }
+
+    context.stroke();
+  }
+
+  // Непрерывно двигает и рисует снежинки без общего сброса.
+  function animate(time) {
+    syncCanvasSize();
     context.clearRect(0, 0, viewWidth, viewHeight);
+
     const delta = lastTime ? Math.min((time - lastTime) / 1000, 0.04) : 0;
     lastTime = time;
 
     flakes.forEach(function (flake) {
-      if (!isStaticFrame && delta) {
-        flake.y += flake.speed * delta;
-        flake.x += (flake.drift + Math.sin(time / 1300 + flake.sway) * 4) * delta;
-        flake.rotation += delta * 0.08;
+      flake.y += flake.speed * delta;
+      flake.sway += flake.swaySpeed * delta;
+      flake.rotation += 0.08 * delta;
+      flake.x += (flake.drift + Math.sin(flake.sway) * 3) * delta;
 
-        if (flake.y > viewHeight + flake.size) {
-          flake.y = -flake.size;
-          flake.x = Math.random() * viewWidth;
-        }
-        if (flake.x < -flake.size) flake.x = viewWidth + flake.size;
-        if (flake.x > viewWidth + flake.size) flake.x = -flake.size;
+      if (flake.y > viewHeight + flake.size) {
+        flake.y = -flake.size;
+        flake.x = Math.random() * viewWidth;
       }
+      if (flake.x < -flake.size) flake.x = viewWidth + flake.size;
+      if (flake.x > viewWidth + flake.size) flake.x = -flake.size;
 
       drawFlake(flake);
     });
 
-    if (!isStaticFrame && !reduceMotion && !document.hidden) {
-      frameId = window.requestAnimationFrame(drawFrame);
-    }
+    window.requestAnimationFrame(animate);
   }
 
-  // Останавливает отрисовку в фоновой вкладке и возобновляет её при возврате.
-  function handleVisibilityChange() {
-    if (document.hidden) {
-      window.cancelAnimationFrame(frameId);
-      frameId = 0;
-      lastTime = 0;
-    } else if (!reduceMotion && !frameId) {
-      frameId = window.requestAnimationFrame(drawFrame);
-    }
-  }
-
-  // Пересоздаёт слой после изменения размера окна с небольшой задержкой.
-  function handleResize() {
-    window.clearTimeout(resizeTimer);
-    resizeTimer = window.setTimeout(function () {
-      window.cancelAnimationFrame(frameId);
-      frameId = 0;
-      lastTime = 0;
-      resizeCanvas();
-      if (!reduceMotion && !document.hidden) {
-        frameId = window.requestAnimationFrame(drawFrame);
-      }
-    }, 120);
-  }
-
-  resizeCanvas();
-  if (!reduceMotion && !document.hidden) {
-    frameId = window.requestAnimationFrame(drawFrame);
-  }
-  document.addEventListener('visibilitychange', handleVisibilityChange);
-  window.addEventListener('resize', handleResize, { passive: true });
+  syncCanvasSize();
+  window.addEventListener('resize', syncCanvasSize, { passive: true });
+  window.requestAnimationFrame(animate);
 })();
